@@ -1,6 +1,6 @@
 # MoviePilot Plugins
 
-个人 MoviePilot V3 插件仓库。
+个人 MoviePilot V3 插件仓库。一个适用于 MoviePilot V3 的插件，用于在两个 qBittorrent 实例之间，双向同步内容相同辅种的指定标签。
 
 ## 插件列表
 
