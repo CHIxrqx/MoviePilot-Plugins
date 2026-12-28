@@ -16,4 +16,3 @@
 
 ```text
 https://github.com/CHIxrqx/MoviePilot-Plugins
-
