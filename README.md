@@ -15,4 +15,5 @@
 3. 添加本仓库地址：
 
 ```text
-https://github.com/CHlxrqx/MoviePilot-Plugins
+https://github.com/CHIxrqx/MoviePilot-Plugins
+
