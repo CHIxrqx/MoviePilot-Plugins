@@ -15,10 +15,10 @@ from app.plugins import _PluginBase
 class CrossSeedTagSync(_PluginBase):
     plugin_name = "跨实例辅种标签同步"
     plugin_desc = "双向同步两个 qBittorrent 实例中内容相同辅种的指定标签（仅支持 qBittorrent）"
-    plugin_icon = "torrent.png"
+    plugin_icon = "icon.CrossSeedTagSync.png"
     plugin_color = "#1976D2"
     plugin_version = "1.2.1"
-    plugin_author = "me"
+    plugin_author = "CHIxrqx"
     author_url = ""
     plugin_config_prefix = "crossseedtagsync_"
     plugin_order = 98
