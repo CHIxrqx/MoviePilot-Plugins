@@ -19,7 +19,7 @@ class CrossSeedTagSync(_PluginBase):
     plugin_color = "#1976D2"
     plugin_version = "1.2.1"
     plugin_author = "CHIxrqx"
-    author_url = ""
+    author_url = "https://github.com/CHIxrqx"
     plugin_config_prefix = "crossseedtagsync_"
     plugin_order = 98
     auth_level = 1
