@@ -1,6 +1,6 @@
 [project]
 name = "CrossSeedTagSync"
-version = "1.0.0"
+version = "1.2.1"
 description = "Cross-seed tag sync between two qBittorrent instances"
 requires-python = ">=3.10"
 dependencies = [
