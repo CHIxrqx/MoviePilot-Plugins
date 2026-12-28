@@ -1,12 +1,4 @@
-
----
-
-### 2. 插件目录的 `README.md`
-
-路径：`plugins.v3/crossseedtagsync/README.md`（截图上面那个红框）。
-作用：插件本身的说明文档。
-
-```markdown
+``markdown
 # 跨实例辅种标签同步 (CrossSeedTagSync)
 
 一个适用于 MoviePilot V3 的插件，用于在两个 qBittorrent 实例之间，双向同步内容相同辅种的指定标签。
