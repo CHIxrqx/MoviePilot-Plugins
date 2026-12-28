@@ -1,0 +1,15 @@
+{
+  "CrossSeedTagSync": {
+    "name": "跨实例辅种标签同步",
+    "description": "双向同步两个 qBittorrent 实例中内容相同辅种的指定标签（仅支持 qBittorrent）",
+    "version": "1.2.1",
+    "author": "CHIxrqx",
+    "icon": "icon.CrossSeedTagSync.png",
+    "system_version": ">=3.0.0",
+    "history": {
+      "v1.2.1": "修复0%进度种子跳过问题，改为双向同步指定标签",
+      "v1.2.0": "支持直接选择MoviePilot已配置的下载器，增加立即运行一次开关",
+      "v1.0.0": "初始版本"
+    }
+  }
+}
