@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -14,10 +15,10 @@ from app.plugins import _PluginBase
 
 class CrossSeedTagSync(_PluginBase):
     plugin_name = "跨实例辅种标签同步"
-    plugin_desc = "双向同步两个 qBittorrent 实例中内容相同辅种的指定标签（仅支持 qBittorrent）"
+    plugin_desc = "双向同步两个 qBittorrent 实例中内容相同辅种的指定标签，并支持触发标签联动追加标签（仅支持 qBittorrent）"
     plugin_icon = "https://raw.githubusercontent.com/CHIxrqx/MoviePilot-Plugins/main/icons/icon.CrossSeedTagSync.png"
     plugin_color = "#1976D2"
-    plugin_version = "1.2.1"
+    plugin_version = "2.0.0"
     plugin_author = "CHIxrqx"
     author_url = "https://github.com/CHIxrqx"
     plugin_config_prefix = "crossseedtagsync_"
@@ -28,6 +29,7 @@ class CrossSeedTagSync(_PluginBase):
     _src_downloader: Optional[str] = None
     _dst_downloader: Optional[str] = None
     _sync_tags = ""
+    _tag_rules = ""
     _sync_interval = 30
     _ignore_exts = "nfo,srt,ass,ssa,sub,txt,jpg,jpeg,png,url,sfv,md5"
     _fp_cache: Dict[str, Tuple[int, str]] = {}
@@ -39,6 +41,7 @@ class CrossSeedTagSync(_PluginBase):
         self._src_downloader = (config.get("src_downloader") or "").strip() or None
         self._dst_downloader = (config.get("dst_downloader") or "").strip() or None
         self._sync_tags = (config.get("sync_tags") or "").strip()
+        self._tag_rules = (config.get("tag_rules") or "").strip()
         self._sync_interval = int(config.get("sync_interval") or 30)
         self._ignore_exts = (
             config.get("ignore_exts")
@@ -78,7 +81,7 @@ class CrossSeedTagSync(_PluginBase):
                 "id": "CrossSeedTagSyncJob",
                 "name": "跨实例辅种标签同步",
                 "trigger": "interval",
-                # 注意：V3 必须是函数对象，不能写成字符串
+                # V3 必须是函数对象，不能写成字符串
                 "func": self.sync_cross_seed_tags,
                 "kwargs": {"minutes": self._sync_interval},
             }
@@ -179,7 +182,6 @@ class CrossSeedTagSync(_PluginBase):
             logger.error(f"【辅种标签同步】未找到下载器：{downloader_name}")
             return None
 
-        # 兼容 svc 是 dict 或对象
         if isinstance(svc, dict):
             inst = svc.get("instance")
             cfg = svc.get("config")
@@ -187,7 +189,7 @@ class CrossSeedTagSync(_PluginBase):
             inst = getattr(svc, "instance", None)
             cfg = getattr(svc, "config", None)
 
-        # ---------- 1. 优先尝试直接复用 MoviePilot 已建好的实例 ----------
+        # 1. 优先复用 MoviePilot 已建好的实例
         if inst is not None:
             if hasattr(inst, "torrents_info") and hasattr(inst, "torrents_add_tags"):
                 return inst
@@ -207,13 +209,12 @@ class CrossSeedTagSync(_PluginBase):
         if hasattr(svc, "torrents_info") and hasattr(svc, "torrents_add_tags"):
             return svc
 
-        # ---------- 2. 如果 instance 不可用，再尝试从 config 解析 host ----------
+        # 2. 从 config 解析 host
         source_for_host = cfg if cfg is not None else svc
         if source_for_host is None:
             logger.error(f"【辅种标签同步】下载器 {downloader_name} 的 config 为空")
             return None
 
-        # 打印可用字段，方便排查不同版本字段名
         if hasattr(source_for_host, "__dict__"):
             keys = list(source_for_host.__dict__.keys())
         elif isinstance(source_for_host, dict):
@@ -344,10 +345,31 @@ class CrossSeedTagSync(_PluginBase):
                                         "component": "VTextField",
                                         "props": {
                                             "model": "sync_tags",
-                                            "label": "需要同步的标签（多个用英文逗号分隔）",
-                                            "hint": "仅同步这里填写的标签；留空则不触发同步",
+                                            "label": "直接双向同步的标签（多个用英文逗号分隔）",
+                                            "hint": "这些标签会在两个实例间直接双向补齐；留空则不执行直接同步",
                                             "persistent-hint": True,
                                             "placeholder": "例如：辅种,已整理,test",
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "tag_rules",
+                                            "label": "触发标签联动规则（触发标签:目标标签，多个用英文逗号分隔）",
+                                            "hint": "例如填 111:222，表示任一实例检测到标签111后，给两个下载器内同内容的所有辅种及当前种子添加222",
+                                            "persistent-hint": True,
+                                            "placeholder": "例如：111:222,已整理:完成",
                                         },
                                     }
                                 ],
@@ -412,6 +434,7 @@ class CrossSeedTagSync(_PluginBase):
             "src_downloader": None,
             "dst_downloader": None,
             "sync_tags": "",
+            "tag_rules": "",
             "sync_interval": 30,
             "ignore_exts": "nfo,srt,ass,ssa,sub,txt,jpg,jpeg,png,url,sfv,md5",
             "run_once": False,
@@ -420,13 +443,40 @@ class CrossSeedTagSync(_PluginBase):
     def get_page(self) -> List[dict]:
         return []
 
-    # ================= 核心逻辑：双向匹配与补标签 =================
+    # ================= 核心逻辑：双向匹配、补齐与标签联动 =================
 
     @staticmethod
     def _split_tags(tags: Optional[str]) -> set:
         if not tags:
             return set()
         return {t.strip() for t in tags.split(",") if t.strip()}
+
+    @staticmethod
+    def _parse_tag_rules(raw: str) -> Dict[str, set]:
+        """
+        解析联动规则，如：
+        111:222
+        111=222
+        111->222
+        多个规则用逗号、分号或换行分隔
+        """
+        rules: Dict[str, set] = {}
+        if not raw:
+            return rules
+
+        parts = re.split(r"[,;，；\n]+", raw)
+        for part in parts:
+            part = part.strip()
+            if not part:
+                continue
+            m = re.match(r"^(.+?)\s*(?:->|=>|[:=>])\s*(.+)$", part)
+            if not m:
+                continue
+            trigger = m.group(1).strip()
+            target = m.group(2).strip()
+            if trigger and target:
+                rules.setdefault(trigger, set()).add(target)
+        return rules
 
     def _ignore_ext_set(self) -> set:
         return {
@@ -486,16 +536,18 @@ class CrossSeedTagSync(_PluginBase):
         if not self._enabled and not force:
             return
 
-        # 留空不触发
         allowed_tags = {
             t.strip() for t in self._sync_tags.split(",") if t.strip()
         }
-        if not allowed_tags:
-            logger.info("【辅种标签同步】未填写需要同步的标签，跳过本次同步")
+        tag_rules = self._parse_tag_rules(self._tag_rules)
+
+        # 既没填同步标签，也没填联动规则，不触发
+        if not allowed_tags and not tag_rules:
+            logger.info("【辅种标签同步】未填写同步标签或联动规则，跳过本次同步")
             return
 
         if not self._src_downloader or not self._dst_downloader:
-            logger.warning("【辅种标签同步】未选择下载器A 或下载器B 下载器")
+            logger.warning("【辅种标签同步】未选择下载器A 或下载器B")
             return
 
         if self._src_downloader == self._dst_downloader:
@@ -505,7 +557,7 @@ class CrossSeedTagSync(_PluginBase):
         try:
             logger.info(
                 f"【辅种标签同步】开始连接下载器 A={self._src_downloader}, B={self._dst_downloader}，"
-                f"允许标签={sorted(allowed_tags)}"
+                f"直接同步标签={sorted(allowed_tags)}，联动规则={ {k: sorted(v) for k, v in tag_rules.items()} }"
             )
             client_a = self._get_qb_client_from_downloader(self._src_downloader)
             client_b = self._get_qb_client_from_downloader(self._dst_downloader)
@@ -518,59 +570,105 @@ class CrossSeedTagSync(_PluginBase):
             return
 
         try:
-            index_a = self._build_index(client_a, "实例A")
-            index_b = self._build_index(client_b, "实例B")
+            index_a = self._build_index(client_a, "下载器A")
+            index_b = self._build_index(client_b, "下载器B")
 
+            # 使用并集，兼容只有一个实例存在同内容辅种的情况
+            all_fps = set(index_a.keys()) | set(index_b.keys())
             common_fps = set(index_a.keys()) & set(index_b.keys())
-            logger.info(f"【辅种标签同步】两边内容匹配成功的指纹数：{len(common_fps)}")
-            if not common_fps:
+            logger.info(
+                f"【辅种标签同步】内容指纹并集数：{len(all_fps)}，两边共同匹配数：{len(common_fps)}"
+            )
+            if not all_fps:
                 return
 
             updated_a = 0
             updated_b = 0
 
-            for fp in common_fps:
-                torrents_a = index_a[fp]
-                torrents_b = index_b[fp]
+            for fp in all_fps:
+                torrents_a = index_a.get(fp, [])
+                torrents_b = index_b.get(fp, [])
+                all_torrents = list(torrents_a) + list(torrents_b)
 
-                # 分别汇总两边指定标签的并集
-                tags_a = set()
-                for t in torrents_a:
-                    tags_a |= (self._split_tags(getattr(t, "tags", "")) & allowed_tags)
+                # ---------- 1. 原有的指定标签直接双向补齐 ----------
+                if allowed_tags:
+                    tags_a = set()
+                    for t in torrents_a:
+                        tags_a |= (self._split_tags(getattr(t, "tags", "")) & allowed_tags)
 
-                tags_b = set()
-                for t in torrents_b:
-                    tags_b |= (self._split_tags(getattr(t, "tags", "")) & allowed_tags)
+                    tags_b = set()
+                    for t in torrents_b:
+                        tags_b |= (self._split_tags(getattr(t, "tags", "")) & allowed_tags)
 
-                union_tags = tags_a | tags_b
-                if not union_tags:
-                    continue
+                    union_tags = tags_a | tags_b
+                    if union_tags:
+                        for t in torrents_a:
+                            existing = self._split_tags(getattr(t, "tags", ""))
+                            missing = union_tags - existing
+                            if not missing:
+                                continue
+                            client_a.torrents_add_tags(
+                                torrent_hashes=t.hash,
+                                tags=",".join(sorted(missing)),
+                            )
+                            updated_a += 1
+                            logger.info(f"【辅种标签同步】A 补齐标签：{t.name} <- {sorted(missing)}")
 
-                # 给下载器A 补齐缺失标签
-                for t in torrents_a:
-                    existing = self._split_tags(getattr(t, "tags", ""))
-                    missing = union_tags - existing
-                    if not missing:
-                        continue
-                    client_a.torrents_add_tags(
-                        torrent_hashes=t.hash,
-                        tags=",".join(sorted(missing)),
-                    )
-                    updated_a += 1
-                    logger.info(f"【辅种标签同步】A 补齐标签：{t.name} <- {sorted(missing)}")
+                        for t in torrents_b:
+                            existing = self._split_tags(getattr(t, "tags", ""))
+                            missing = union_tags - existing
+                            if not missing:
+                                continue
+                            client_b.torrents_add_tags(
+                                torrent_hashes=t.hash,
+                                tags=",".join(sorted(missing)),
+                            )
+                            updated_b += 1
+                            logger.info(f"【辅种标签同步】B 补齐标签：{t.name} <- {sorted(missing)}")
 
-                # 给下载器B 补齐缺失标签
-                for t in torrents_b:
-                    existing = self._split_tags(getattr(t, "tags", ""))
-                    missing = union_tags - existing
-                    if not missing:
-                        continue
-                    client_b.torrents_add_tags(
-                        torrent_hashes=t.hash,
-                        tags=",".join(sorted(missing)),
-                    )
-                    updated_b += 1
-                    logger.info(f"【辅种标签同步】B 补齐标签：{t.name} <- {sorted(missing)}")
+                # ---------- 2. 触发标签联动：检测到触发标签后，给两个下载器内所有同内容种子补目标标签 ----------
+                if tag_rules:
+                    present_tags = set()
+                    for t in all_torrents:
+                        present_tags |= self._split_tags(getattr(t, "tags", ""))
+
+                    needed_tags = set()
+                    matched_triggers = []
+                    for trigger, targets in tag_rules.items():
+                        if trigger in present_tags:
+                            needed_tags |= targets
+                            matched_triggers.append(trigger)
+
+                    if needed_tags:
+                        for t in torrents_a:
+                            existing = self._split_tags(getattr(t, "tags", ""))
+                            missing = needed_tags - existing
+                            if not missing:
+                                continue
+                            client_a.torrents_add_tags(
+                                torrent_hashes=t.hash,
+                                tags=",".join(sorted(missing)),
+                            )
+                            updated_a += 1
+                            logger.info(
+                                f"【辅种标签同步】A 联动添加标签：{t.name} <- {sorted(missing)} "
+                                f"(触发: {sorted(matched_triggers)})"
+                            )
+
+                        for t in torrents_b:
+                            existing = self._split_tags(getattr(t, "tags", ""))
+                            missing = needed_tags - existing
+                            if not missing:
+                                continue
+                            client_b.torrents_add_tags(
+                                torrent_hashes=t.hash,
+                                tags=",".join(sorted(missing)),
+                            )
+                            updated_b += 1
+                            logger.info(
+                                f"【辅种标签同步】B 联动添加标签：{t.name} <- {sorted(missing)} "
+                                f"(触发: {sorted(matched_triggers)})"
+                            )
 
             logger.info(
                 f"【辅种标签同步】完成，本次 A 更新 {updated_a} 个种子，B 更新 {updated_b} 个种子"
